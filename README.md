@@ -12,6 +12,10 @@ AgroVision classifies a leaf photo into one of **38 crop and condition classes**
 - **Track and evaluate** with MLflow and Optuna, class-level error analysis, confidence calibration, and Grad-CAM.
 - **Deploy** a versioned model release with FastAPI CPU inference and a React dashboard served by Nginx through Docker Compose.
 
+## AgroVision End-to-End Workflow
+
+![Eight steps link the dataset audit, group-aware split, preprocessing and augmentation, model training and tuning, evaluation and calibration, verified model release, FastAPI inference, and React dashboard.](assets/story-diagrams/06-end-to-end-workflow.png)
+
 ## Data and leakage prevention
 
 The PlantVillage RGB snapshot contained **54,305 decodable images**. The audit removed 21 exact-pixel duplicates and used known leaf IDs, exact matches, and near-duplicate checks to group related photos. Keeping each group in one partition reduces the chance that evaluation includes another photo of a leaf the model saw during training.
@@ -209,4 +213,4 @@ To switch dashboard releases, point `AGROVISION_RELEASE_PATH` at the desired ext
 
 AgroVision is a portfolio and research demo for clear photos of a single leaf from a supported crop. The external evaluation shows that strong PlantVillage results can coexist with poor performance on another collection. Field use would require broader training and validation on representative field images.
 
-[Dataset methodology](docs/methodology.md) · [Diagram captions and sources](diagrams.md)
+[Dataset methodology](docs/methodology.md)
