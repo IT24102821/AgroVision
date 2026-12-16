@@ -12,7 +12,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, MutableHeaders
 
 from .inference.images import REQUEST_BYTES, UPLOAD_BYTES, ImageError
 from .inference.release import Predictor, verify_release
@@ -39,20 +39,26 @@ class PredictionIngress:
             return await self.app(scope, receive, send)
         request_id = uuid4().hex
         scope.setdefault("state", {})["request_id"] = request_id
+
+        async def send_with_request_id(message):
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message).setdefault("x-request-id", request_id)
+            await send(message)
+
         if scope["path"] != PREDICT or scope["method"] != "POST":
-            return await self.app(scope, receive, send)
+            return await self.app(scope, receive, send_with_request_id)
         if self.concurrency.locked():
             reply = problem(503, "busy", "An image is already being processed. Try again shortly.", request_id)
-            return await reply(scope, receive, send)
+            return await reply(scope, receive, send_with_request_id)
         async with self.concurrency:
             headers = Headers(scope=scope)
             if not headers.get("content-type", "").lower().startswith("multipart/form-data"):
                 reply = problem(415, "unsupported_request", "Send the image as multipart form data.", request_id)
-                return await reply(scope, receive, send)
+                return await reply(scope, receive, send_with_request_id)
             length = headers.get("content-length", "")
             if length.isdecimal() and int(length) > REQUEST_BYTES:
                 reply = problem(413, "upload_too_large", "The request is larger than 9 MiB.", request_id)
-                return await reply(scope, receive, send)
+                return await reply(scope, receive, send_with_request_id)
             chunks = []
             count = 0
             try:
@@ -65,13 +71,13 @@ class PredictionIngress:
                         count += len(body)
                         if count > REQUEST_BYTES:
                             reply = problem(413, "upload_too_large", "The request is larger than 9 MiB.", request_id)
-                            return await reply(scope, receive, send)
+                            return await reply(scope, receive, send_with_request_id)
                         chunks.append(body)
                         if not event.get("more_body", False):
                             break
             except TimeoutError:
                 reply = problem(408, "upload_timeout", "The upload took too long.", request_id)
-                return await reply(scope, receive, send)
+                return await reply(scope, receive, send_with_request_id)
             content = b"".join(chunks)
             delivered = False
 
@@ -82,7 +88,7 @@ class PredictionIngress:
                     return {"type": "http.request", "body": content, "more_body": False}
                 return await receive()
 
-            return await self.app(scope, replay, send)
+            return await self.app(scope, replay, send_with_request_id)
 
 
 def create_app(release: Path | None = None, concurrency: int = 1, threads: int = 4) -> FastAPI:
