@@ -50,7 +50,9 @@ def photo(format="PNG", size=(48, 48)):
 
 def test_ready_api_and_classifier(release):
     with TestClient(create_app(release)) as client:
-        assert client.get("/api/v1/health").json()["status"] == "ready"
+        health = client.get("/api/v1/health")
+        assert health.json()["status"] == "ready"
+        assert health.headers.get("x-request-id")
         model = client.get("/api/v1/model/info").json()
         assert model["fixture"] and model["num_classes"] == 3
         assert len(client.get("/api/v1/classes").json()["classes"]) == 3
@@ -59,6 +61,7 @@ def test_ready_api_and_classifier(release):
         for _ in range(2):
             result = client.post("/api/v1/predict", files={"image": ("leaf.png", photo(), "image/png")})
             assert result.status_code == 200
+            assert result.headers.get("x-request-id")
             payload = result.json()
             assert payload["model_version"] == model["model_version"]
             assert payload["prediction"] == payload["top_k"][0]
@@ -81,6 +84,26 @@ def test_image_errors_are_structured(release, body, code, status):
     assert response.status_code == status
     assert response.json()["code"] == code
     assert response.json()["request_id"]
+    assert response.headers.get("x-request-id") == response.json()["request_id"]
+
+
+def test_predict_rejects_non_multipart_and_multiple_images(release):
+    with TestClient(create_app(release)) as client:
+        non_multipart = client.post("/api/v1/predict", json={"image": "leaf.png"})
+        assert non_multipart.status_code == 415
+        assert non_multipart.json()["code"] == "unsupported_request"
+        assert non_multipart.headers.get("x-request-id") == non_multipart.json()["request_id"]
+
+        multiple = client.post(
+            "/api/v1/predict",
+            files=[
+                ("image", ("leaf1.png", photo(), "image/png")),
+                ("image", ("leaf2.png", photo(), "image/png")),
+            ],
+        )
+        assert multiple.status_code == 422
+        assert multiple.json()["code"] == "invalid_request"
+        assert multiple.headers.get("x-request-id") == multiple.json()["request_id"]
 
 
 def test_missing_or_corrupt_bundle_reports_unavailable(tmp_path):
